@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TRAP TOWER — Don't Trust the Floor</title>
+<style>
+:root{--bg:#101018;--panel:#1b1b29;--ink:#f5f4ff;--muted:#a4a3b7;--red:#ff405d;--cyan:#65e7e0}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -20%,#34304d 0,#151521 48%,#0c0c13 100%);color:var(--ink);font-family:system-ui,Segoe UI,sans-serif;min-height:100vh;display:flex;justify-content:center;align-items:center;padding:18px}
+main{width:min(960px,100%)}header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.logo{font-weight:1000;letter-spacing:2px;font-size:clamp(20px,4vw,30px)}.logo span{color:var(--red)}.tag{color:var(--muted);font-size:12px;letter-spacing:1px}
+.panel{background:linear-gradient(145deg,#202032,#151521);border:1px solid #39384e;border-radius:18px;padding:12px;box-shadow:0 22px 60px #0008}
+.hud{display:flex;justify-content:space-between;align-items:center;padding:3px 5px 10px;gap:8px;flex-wrap:wrap}.stat{font-size:13px;color:var(--muted)}.stat b{color:var(--ink)}button{border:0;border-radius:10px;background:#343348;color:white;padding:9px 13px;font-weight:750;cursor:pointer}button:hover{filter:brightness(1.18)}#game{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#171927;border-radius:12px;border:1px solid #44435b;touch-action:none}
+.below{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 4px 2px;flex-wrap:wrap}.hint{font-size:12px;color:var(--muted)}.hint strong{color:var(--cyan)}
+.mobile{display:none;justify-content:space-between;align-items:center;padding:12px 8px 2px;gap:12px}.cluster{display:flex;gap:10px}.touch{width:58px;height:52px;font-size:22px;background:#343348;border:1px solid #55536c;touch-action:none;user-select:none}.touch.jump{background:#8e2940;border-color:#c64a63;width:72px}
+.overlay{position:fixed;inset:0;background:#080811c9;display:flex;align-items:center;justify-content:center;padding:20px;z-index:5}.modal{width:min(420px,100%);background:#222235;border:1px solid #55516c;border-radius:20px;padding:26px;text-align:center;box-shadow:0 25px 80px #000a}.modal h1{margin:0 0 8px;font-size:30px}.modal p{color:#c0bfd0;line-height:1.5}.modal button{background:var(--red);padding:12px 24px;font-size:15px}.hidden{display:none}
+@media(max-width:650px){body{padding:10px}.panel{padding:8px}.mobile{display:flex}.tag{display:none}.hint{max-width:100%}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="logo">TRAP<span>TOWER</span></div><div class="tag">A TINY PLATFORMER WITH VERY BAD FLOORS</div></header>
+<section class="panel">
+ <div class="hud"><div class="stat">LEVEL <b id="level">01</b> &nbsp;·&nbsp; DEATHS <b id="deaths">0</b></div><div class="stat" id="message">Reach the green door. Trust nothing.</div><button id="restart">↻ Restart</button></div>
+ <canvas id="game" width="960" height="540" aria-label="Trap Tower platform game"></canvas>
+ <div class="mobile">
+  <div class="cluster"><button class="touch" id="left">◀</button><button class="touch" id="right">▶</button></div>
+  <button class="touch jump" id="jump">JUMP</button>
+ </div>
+ <div class="below"><div class="hint"><strong>PC:</strong> ← → / A D to move · Space / ↑ to jump</div><div class="hint"><strong>Mobile:</strong> use the buttons below</div></div>
+</section>
+</main>
+<div class="overlay" id="overlay"><div class="modal"><h1>TRAP<span style="color:#ff405d">TOWER</span></h1><p>A simple-looking platform game. The level is not as innocent as it looks.<br><b>Reach the door. Don't trust the floor.</b></p><button id="start">PLAY</button></div></div>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d');
+const levelEl=document.getElementById('level'),deathEl=document.getElementById('deaths'),msg=document.getElementById('message');
+const W=960,H=540,keys={},held={left:false,right:false,jump:false};
+let level=0,deaths=0,frame=0,won=false,player,platforms,traps,goal,toast='',toastTime=0;
+const maps=[
+ {p:[[0,480,960,60],[150,390,170,18],[405,315,145,18],[660,390,150,18]],g:[850,420],t:[['spike',340,462,80,18],['pop',590,370,40,110]]},
+ {p:[[0,480,960,60],[100,400,160,18],[350,330,130,18],[590,260,150,18],[790,400,110,18]],g:[870,420],t:[['drop',285,80,80,22],['spike',470,462,100,18],['vanish',590,260,150,18]]},
+ {p:[[0,480,960,60],[80,390,160,18],[310,320,140,18],[540,390,130,18],[760,300,140,18]],g:[875,240],t:[['spike',220,462,90,18],['pop',440,370,40,110],['drop',700,80,90,22]]},
+ {p:[[0,480,960,60],[120,390,130,18],[320,300,130,18],[530,390,130,18],[740,300,130,18]],g:[865,240],t:[['vanish',120,390,130,18],['spike',360,462,130,18],['pop',650,370,42,110]]},
+ {p:[[0,480,960,60],[100,380,130,18],[300,290,130,18],[510,380,130,18],[730,280,130,18]],g:[870,220],t:[['drop',420,70,100,22],['vanish',730,280,130,18],['spike',180,462,110,18],['pop',610,370,42,110]]}
+];
+function load(){let m=maps[level];platforms=m.p.map(a=>({x:a[0],y:a[1],w:a[2],h:a[3],gone:false}));traps=m.t.map(a=>({type:a[0],x:a[1],y:a[2],w:a[3],h:a[4],active:false,timer:0,done:false}));goal={x:m.g[0],y:m.g[1],w:42,h:60};player={x:42,y:420,w:28,h:38,vx:0,vy:0,on:false};frame=0;won=false;levelEl.textContent=String(level+1).padStart(2,'0');}
+function hit(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y}
+function die(text='Nice try. The level disagrees.'){deaths++;deathEl.textContent=deaths;toast=text;toastTime=90;load();}
+function next(){if(level<maps.length-1){level++;toast='New level. Same trust issues.';toastTime=100;load()}else{won=true;document.getElementById('overlay').classList.remove('hidden');document.querySelector('.modal').innerHTML='<h1>YOU <span style="color:#65e7e0">ESCAPED!</span></h1><p>You cleared all five levels with '+deaths+' deaths.<br>The floor is still suspicious.</p><button id="again">PLAY AGAIN</button>';document.getElementById('again').onclick=()=>{level=0;deaths=0;deathEl.textContent='0';load();document.getElementById('overlay').classList.add('hidden')};}}
+function update(){
+ if(won)return;frame++;let dir=(keys.ArrowRight||keys.d||held.right?1:0)-(keys.ArrowLeft||keys.a||held.left?1:0);
+ player.vx=dir*4.2;player.x+=player.vx;player.vy=Math.min(player.vy+.55,12);player.y+=player.vy;player.on=false;
+ for(const p of platforms){if(p.gone)continue;if(player.vy>=0&&player.x+player.w>p.x&&player.x<p.x+p.w&&player.y+player.h>=p.y&&player.y+player.h-player.vy<=p.y+5){player.y=p.y-player.h;player.vy=0;player.on=true;}}
+ if((keys[' ']||keys.ArrowUp||keys.w||held.jump)&&player.on){player.vy=-11.5;player.on=false;}
+ for(const t of traps){
+  if(t.type==='pop'&&player.x+player.w>t.x-22&&player.x<t.x+t.w+22){t.timer++;if(t.timer>24)t.active=true;}
+  if(t.type==='drop'&&player.x+player.w>t.x-45&&player.x<t.x+t.w+45){t.timer++;if(t.timer>18){t.active=true;t.y=Math.min(450,t.y+9);}}
+  if(t.type==='vanish'){let p=platforms.find(p=>p.x===t.x&&p.y===t.y);if(p&&player.y+player.h>=p.y-3&&player.x+player.w>p.x&&player.x<p.x+p.w){t.timer++;if(t.timer>20)p.gone=true;}}
+  if(t.type==='spike'&&hit(player,{x:t.x,y:t.y,w:t.w,h:t.h}))die();
+  if(t.type==='pop'&&t.active&&hit(player,{x:t.x,y:t.y-90,w:t.w,h:90}))die();
+  if(t.type==='drop'&&t.active&&hit(player,{x:t.x,y:t.y,w:t.w,h:t.h}))die();
+ }
+ if(player.y>H+40)die('Fell out. Gravity wins again.');
+ if(player.x<0)player.x=0;if(player.x+player.w>W)player.x=W-player.w;
+ if(hit(player,goal))next();
+ if(toastTime>0)toastTime--;msg.textContent=toastTime?toast:'Reach the green door. Trust nothing.';
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ // background
+ let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#22243b');g.addColorStop(1,'#121522');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ ctx.strokeStyle='#ffffff0b';ctx.lineWidth=1;for(let x=0;x<W;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ // door
+ ctx.fillStyle='#65e7e0';ctx.fillRect(goal.x,goal.y,goal.w,goal.h);ctx.fillStyle='#19383b';ctx.fillRect(goal.x+8,goal.y+9,goal.w-16,goal.h-9);ctx.fillStyle='#d7fffb';ctx.beginPath();ctx.arc(goal.x+30,goal.y+34,3,0,Math.PI*2);ctx.fill();
+ // platforms
+ for(const p of platforms){if(p.gone)continue;ctx.fillStyle='#77748f';ctx.fillRect(p.x,p.y,p.w,p.h);ctx.fillStyle='#aaa7bd';ctx.fillRect(p.x,p.y,p.w,4);ctx.fillStyle='#4b4962';for(let x=p.x+12;x<p.x+p.w;x+=28)ctx.fillRect(x,p.y+8,10,3);}
+ // traps
+ for(const t of traps){if(t.type==='spike'){ctx.fillStyle='#ff405d';for(let x=t.x;x<t.x+t.w;x+=20){ctx.beginPath();ctx.moveTo(x,t.y+t.h);ctx.lineTo(x+10,t.y);ctx.lineTo(x+20,t.y+t.h);ctx.fill();}}
+ if(t.type==='pop'){ctx.fillStyle=t.active?'#ff405d':'#5a2940';ctx.fillRect(t.x,t.y,t.w,t.h);ctx.fillStyle='#ffd7df';ctx.fillRect(t.x+8,t.y+12,5,5);ctx.fillRect(t.x+27,t.y+12,5,5);if(t.active){ctx.fillStyle='#ff405d';ctx.fillRect(t.x,t.y-90,t.w,90);}}
+ if(t.type==='drop'){ctx.fillStyle='#ff405d';ctx.fillRect(t.x,t.y,t.w,t.h);ctx.fillStyle='#ff9aaa';ctx.fillRect(t.x+8,t.y+4,t.w-16,4);}
+ }
+ // player
+ ctx.fillStyle='#f3f0ff';ctx.fillRect(player.x,player.y,player.w,player.h);ctx.fillStyle='#24243a';ctx.fillRect(player.x+6,player.y+10,5,5);ctx.fillRect(player.x+18,player.y+10,5,5);ctx.fillStyle='#ff405d';ctx.fillRect(player.x+8,player.y+26,13,3);
+ if(toastTime>0){ctx.fillStyle='#ffffff';ctx.font='bold 20px system-ui';ctx.textAlign='center';ctx.fillText(toast,W/2,55)}
+}
+function loop(){update();draw();requestAnimationFrame(loop)}
+document.addEventListener('keydown',e=>{keys[e.key]=true;if([' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))e.preventDefault()});
+document.addEventListener('keyup',e=>keys[e.key]=false);
+function bind(id,key){let el=document.getElementById(id);el.addEventListener('pointerdown',e=>{e.preventDefault();held[key]=true;el.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev,()=>held[key]=false));}
+bind('left','left');bind('right','right');bind('jump','jump');
+document.getElementById('restart').onclick=()=>load();
+document.getElementById('start').onclick=()=>document.getElementById('overlay').classList.add('hidden');
+load();loop();
+})();
+</script>
+</body></html>
